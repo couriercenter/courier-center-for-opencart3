@@ -78,7 +78,10 @@
   var SAVE_URL = {{ save_url|json_encode }};
   var ALLOWED = {{ allowed_shipping|json_encode }};
   var DEFAULT_SELECTED = {{ default_selected ? 'true' : 'false' }};
-  var widget = null, locked = false, programmatic = false, lockedTimer = null;
+  var COUNTRY_URL = {{ country_url|json_encode }};
+  // Delivery country (ISO, '' = not chosen yet = Greece): BOX NOW only in Greece (1.1.6)
+  var COUNTRY = {{ country|json_encode }};
+  var widget = null, locked = false, programmatic = false, lockedTimer = null, lastRadio = null;
 
   // Looks inside the widget first: it is detached from the page while OpenCart re-renders the shipping step.
   function $id(id) { return (widget && widget.querySelector('#' + id)) || document.getElementById(id); }
@@ -167,10 +170,18 @@
     if (!block || !block.parentNode || block.nextElementSibling === widget) return;
     block.parentNode.insertBefore(widget, block.nextSibling);
   }
+  function countryOk() { return COUNTRY === '' || COUNTRY === 'GR'; }
+  // The shipping methods are drawn after the address step: ask the session's country again then.
+  function fetchCountry() {
+    fetch(COUNTRY_URL, {credentials: 'same-origin'}).then(function (r) { return r.json(); }).then(function (j) {
+      var iso = String((j && j.iso) || '').toUpperCase();
+      if (iso !== COUNTRY) { COUNTRY = iso; updateVisibility(); }
+    }).catch(function () {});
+  }
   function updateVisibility() {
     if (!widget) return;
     var box = $id('cc-bn-checkbox'), label = $id('cc-bn-toggle-label');
-    if (radios().length && shippingIsAllowed()) {
+    if (radios().length && shippingIsAllowed() && countryOk()) {
       widget.style.display = '';
       if (DEFAULT_SELECTED && box) {
         locked = true;
@@ -185,7 +196,11 @@
       if (box && box.checked) { programmatic = true; box.checked = false; box.dispatchEvent(new Event('change')); programmatic = false; }
     }
   }
-  function refresh() { place(); updateVisibility(); }
+  function refresh() {
+    var first = radios()[0] || null;
+    if (first && first !== lastRadio) { lastRadio = first; fetchCountry(); }
+    place(); updateVisibility();
+  }
 
   function init() {
     var wrap = document.getElementById('cc-boxnow-wrap');
@@ -219,7 +234,9 @@
     overlay.addEventListener('click', function (e) { if (e.target === overlay) close.click(); });
     document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && overlay.classList.contains('cc-open')) close.click(); });
 
-    document.addEventListener('change', function (e) { if (e.target && e.target.name === 'shipping_method') refresh(); });
+    document.addEventListener('change', function (e) {
+      if (e.target && e.target.name === 'shipping_method') { refresh(); fetchCountry(); }
+    });
     if (window.MutationObserver) {
       var pending = null;
       new MutationObserver(function () {

@@ -8,6 +8,10 @@ require_once CC_REPO . '/tests/fixtures/orders.php';
 function test_lib_golden_payloads_match_the_original_oc4_library() {
     $golden = json_decode(file_get_contents(CC_REPO . '/tests/fixtures/golden-payloads.json'), true);
     assert_true(is_array($golden) && count($golden) === 10, 'golden fixtures missing');
+    // 1.1.6 (deliberate): abroad the Greek ΕΝΤΟΣ/ΕΚΤΟΣ ΠΟΛΗΣ table is not used — Cyprus with postcode 10431
+    // got 111 (ΕΝΤΟΣ ΠΟΛΗΣ Athens) in the original; now always 211.
+    assert_same('111', $golden['foreign_cod']['payload']['BasicService']);
+    $golden['foreign_cod']['payload']['BasicService'] = '211';
     foreach (cc_fixture_cases() as $name => $case) {
         $adapter = new \Opencart\Extension\Couriercenter\Library\CCOrderAdapter($case['order'], $case['products']);
         $builder = new \Opencart\Extension\Couriercenter\Library\CCShipmentBuilder($adapter, $case['settings'], $case['parcels']);

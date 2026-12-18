@@ -7,6 +7,7 @@
 require_once DIR_SYSTEM . 'library/couriercenter/oc3/CCControllerTrait.php';
 
 use Opencart\Extension\Couriercenter\Oc3\CCBoxnow;
+use Opencart\Extension\Couriercenter\Library\CCShipmentBuilder;
 
 class ControllerExtensionShippingCourierCenterBoxnow extends Controller {
     use \Opencart\Extension\Couriercenter\Oc3\CCControllerTrait;
@@ -30,6 +31,8 @@ class ControllerExtensionShippingCourierCenterBoxnow extends Controller {
                 'partner_id'       => CCBoxnow::PARTNER_ID,
                 'save_url'         => $this->ccCatalogLink('extension/shipping/courier_center/boxnow/saveSession'),
                 'allowed_shipping' => $this->allowedMethods(),
+                'country'          => $this->sessionCountry(),
+                'country_url'      => $this->ccCatalogLink('extension/shipping/courier_center/boxnow/country'),
                 'default_selected' => (string)$this->config->get('shipping_courier_center_boxnow_default_selected') === '1',
                 'sel_selected'     => !empty($sel['selected']),
                 'sel_mode'         => (string)($sel['delivery_mode'] ?? ''),
@@ -42,6 +45,32 @@ class ControllerExtensionShippingCourierCenterBoxnow extends Controller {
         } catch (\Throwable $e) {
             $this->log->write('Courier Center BOX NOW widget: ' . $e->getMessage());
         }
+    }
+
+    /**
+     * AJAX from the widget: the delivery country of the checkout (ISO, '' = not chosen yet). The widget asks
+     * whenever the shipping methods are (re)drawn, i.e. after the address step: BOX NOW only in Greece (1.1.6).
+     */
+    public function country() {
+        $this->response->addHeader('Content-Type: application/json');
+        $this->response->setOutput(json_encode(array('iso' => $this->sessionCountry())));
+    }
+
+    /** ISO code of the checkout's delivery country from the session (shipping address, else payment), or ''. */
+    private function sessionCountry() {
+        foreach (array('shipping_address', 'payment_address') as $key) {
+            $iso = isset($this->session->data[$key]['iso_code_2']) ? strtoupper(trim((string)$this->session->data[$key]['iso_code_2'])) : '';
+            if ($iso !== '') {
+                return $iso;
+            }
+        }
+        return '';
+    }
+
+    /** The session's BOX NOW choice, or null when there is none or the delivery country is not Greece. */
+    private function sessionSelection() {
+        $stored = (isset($this->session->data['cc_boxnow']) && is_array($this->session->data['cc_boxnow'])) ? $this->session->data['cc_boxnow'] : null;
+        return ($stored !== null && CCShipmentBuilder::boxnowCountry($this->sessionCountry())) ? $stored : null;
     }
 
     /** AJAX from the widget: store / clear the choice in the session. */
@@ -59,7 +88,7 @@ class ControllerExtensionShippingCourierCenterBoxnow extends Controller {
             $this->session->data['cc_boxnow'] = $sel;
         }
         try {
-            $this->syncSessionOrder($sel);
+            $this->syncSessionOrder(CCShipmentBuilder::boxnowCountry($this->sessionCountry()) ? $sel : null);
         } catch (\Throwable $e) {
             $this->log->write('Courier Center BOX NOW session order: ' . $e->getMessage());
         }
@@ -96,11 +125,11 @@ class ControllerExtensionShippingCourierCenterBoxnow extends Controller {
         }
         try {
             $order_id = (int)$output;
-            $stored = (isset($this->session->data['cc_boxnow']) && is_array($this->session->data['cc_boxnow'])) ? $this->session->data['cc_boxnow'] : array();
+            $this->ccBoot();
+            $stored = $this->sessionSelection(); // null abroad: BOX NOW only in Greece
             if ($order_id <= 0 || empty($stored['selected'])) {
                 return;
             }
-            $this->ccBoot();
             $shipping_code = isset($args[0]['shipping_code']) ? (string)$args[0]['shipping_code'] : '';
             if (!CCBoxnow::methodAllowed($shipping_code, $this->allowedMethods())) {
                 return; // choice made for another shipping method
@@ -131,7 +160,7 @@ class ControllerExtensionShippingCourierCenterBoxnow extends Controller {
             $q = $this->db->query("SELECT `custom_field` FROM `" . DB_PREFIX . "order` WHERE `order_id` = '" . $order_id . "' LIMIT 1");
             if ($q->num_rows) {
                 $route_now = isset($this->request->get['route']) ? (string)$this->request->get['route'] : '';
-                $stored = (isset($this->session->data['cc_boxnow']) && is_array($this->session->data['cc_boxnow'])) ? $this->session->data['cc_boxnow'] : null;
+                $stored = $this->sessionSelection();
                 $args[1]['custom_field'] = CCBoxnow::onEdit($route_now, $q->row['custom_field'], $args[1]['custom_field'] ?? array(),
                     $stored, isset($args[1]['shipping_code']) ? (string)$args[1]['shipping_code'] : '', $this->allowedMethods());
             }
@@ -147,12 +176,12 @@ class ControllerExtensionShippingCourierCenterBoxnow extends Controller {
         }
         try {
             $order_id = isset($args[0]) ? (int)$args[0] : 0;
-            $stored = (isset($this->session->data['cc_boxnow']) && is_array($this->session->data['cc_boxnow'])) ? $this->session->data['cc_boxnow'] : null;
+            $this->ccBoot();
+            $stored = $this->sessionSelection();
             $session_order = isset($this->session->data['order_id']) ? (int)$this->session->data['order_id'] : 0;
             if ($order_id <= 0 || $stored === null || $session_order !== $order_id) {
                 return;
             }
-            $this->ccBoot();
             $q = $this->db->query("SELECT `order_status_id`, `custom_field`, `shipping_code` FROM `" . DB_PREFIX . "order` WHERE `order_id` = '" . $order_id . "' LIMIT 1");
             if (!$q->num_rows) {
                 return;

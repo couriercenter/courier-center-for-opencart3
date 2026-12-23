@@ -1,9 +1,14 @@
 <?php
 namespace Opencart\Extension\Couriercenter\Oc3;
 
-/** BOX NOW checkout rules for OpenCart 3 (pure functions, spec 5.7). */
+/**
+ * Checkout delivery choice for OpenCart 3 (pure functions, spec 5.7): BOX NOW («pick» / «auto») or pickup from a
+ * Courier Center station («station»). One choice at a time, in the order's custom_field (cc_delivery_mode …).
+ */
 class CCBoxnow {
     const PARTNER_ID = 10853;
+    /** cc_locker_country exists only for a locker outside Greece. */
+    const KEYS = array('cc_delivery_mode', 'cc_locker_id', 'cc_locker_code', 'cc_locker_name', 'cc_locker_country');
 
     /** Checkout pages get the widget; the cart (shipping estimate), success, failure and voucher pages do not. */
     public static function routeWantsWidget($route) {
@@ -20,13 +25,16 @@ class CCBoxnow {
     }
 
     /**
-     * Normalise a saveSession POST (or the stored session value). null = no BOX NOW.
+     * Normalise a saveSession POST (or the stored session value). null = no choice.
      * A choice without a complete mode becomes "auto" (nearest locker): OpenCart 3 writes
      * the order when the confirm step LOADS, before any "Confirm" click could complete it.
      */
     public static function sanitizeSelection(array $in) {
         if (empty($in['selected'])) {
             return null;
+        }
+        if ((string)($in['delivery_mode'] ?? '') === 'station') {
+            return array('selected' => true, 'delivery_mode' => 'station', 'locker_id' => '', 'locker_code' => '', 'locker_name' => '');
         }
         $id = self::clip(trim((string)($in['locker_id'] ?? '')), 64);
         if ((string)($in['delivery_mode'] ?? '') !== 'pick' || $id === '') {
@@ -35,7 +43,11 @@ class CCBoxnow {
         $code = self::clip(trim((string)($in['locker_code'] ?? '')), 64);
         // OpenCart HTML-escapes POST data and the BOX NOW SDK sends entities too: store plain text.
         $name = self::clip(trim(html_entity_decode((string)($in['locker_name'] ?? ''), ENT_QUOTES, 'UTF-8')), 255);
-        return array('selected' => true, 'delivery_mode' => 'pick', 'locker_id' => $id, 'locker_code' => $code !== '' ? $code : $id, 'locker_name' => $name);
+        $sel = array('selected' => true, 'delivery_mode' => 'pick', 'locker_id' => $id, 'locker_code' => $code !== '' ? $code : $id, 'locker_name' => $name);
+        if ((string)($in['locker_country'] ?? '') === 'CY') {
+            $sel['locker_country'] = 'CY';
+        }
+        return $sel;
     }
 
     /** The locker the merchant picked on the admin map (POST locker_id/code/name) as a "pick" selection, or null. */
@@ -64,6 +76,10 @@ class CCBoxnow {
         $cf['cc_locker_id'] = (string)$sel['locker_id'];
         $cf['cc_locker_code'] = (string)$sel['locker_code'];
         $cf['cc_locker_name'] = (string)$sel['locker_name'];
+        unset($cf['cc_locker_country']);
+        if (!empty($sel['locker_country'])) {
+            $cf['cc_locker_country'] = (string)$sel['locker_country'];
+        }
         return $cf;
     }
 
@@ -80,8 +96,10 @@ class CCBoxnow {
         if (!is_array($old) || !isset($old['cc_delivery_mode']) || isset($new['cc_delivery_mode'])) {
             return $new;
         }
-        foreach (array('cc_delivery_mode', 'cc_locker_id', 'cc_locker_code', 'cc_locker_name') as $k) {
-            $new[$k] = (string)($old[$k] ?? '');
+        foreach (self::KEYS as $k) {
+            if ($k !== 'cc_locker_country' || !empty($old[$k])) {
+                $new[$k] = (string)($old[$k] ?? '');
+            }
         }
         return $new;
     }
@@ -99,7 +117,7 @@ class CCBoxnow {
         if (!is_array($cf)) {
             $cf = array();
         }
-        foreach (array('cc_delivery_mode', 'cc_locker_id', 'cc_locker_code', 'cc_locker_name') as $k) {
+        foreach (self::KEYS as $k) {
             unset($cf[$k]);
         }
         $sel = is_array($session_sel) ? self::sanitizeSelection($session_sel) : null;
@@ -130,7 +148,7 @@ class CCBoxnow {
         return $new === $old ? null : $new;
     }
 
-    /** Is BOX NOW offered for this shipping code ("courier_center.courier_center")? */
+    /** Is the choice offered for this shipping code ("courier_center.courier_center")? */
     public static function methodAllowed($shipping_code, array $allowed) {
         $code = (string)$shipping_code;
         $dot = strpos($code, '.');

@@ -48,7 +48,7 @@ class ModelExtensionShippingCourierCenter extends Model {
      */
     public function clearOrderBoxnow($order_id) {
         $cf = $this->getOrderCustomField($order_id);
-        foreach (array('cc_locker_id', 'cc_locker_name', 'cc_locker_code') as $key) {
+        foreach (array('cc_locker_id', 'cc_locker_name', 'cc_locker_code', 'cc_locker_country') as $key) {
             unset($cf[$key]);
         }
         $cf['cc_delivery_mode'] = 'none';

@@ -43,7 +43,8 @@ function test_lib_intl_service_is_211_without_the_greek_postcode_table() {
 }
 function test_lib_intl_options_only_in_greece() {
     $cy = cc_intl_builder(cc_intl_order('CY', '1065'));
-    assert_contains('BOX NOW δεν είναι διαθέσιμο για αποστολές εξωτερικού (Cyprus)', (string)$cy->validate_options('next_day', true));
+    $de = cc_intl_builder(cc_intl_order('DE', '10557', 'Germany'));
+    assert_contains('BOX NOW δεν είναι διαθέσιμο για αποστολές εξωτερικού (Germany)', (string)$de->validate_options('next_day', true));
     assert_same('Η αυθημερόν παράδοση ισχύει μόνο εντός Ελλάδας.', $cy->validate_options('same_day_3h', false));
     assert_true($cy->validate_options('next_day', false));
     assert_true(cc_intl_builder(cc_oc3_order())->validate_options('same_day_3h', true), 'Ελλάδα: όλα όπως πριν');
@@ -53,14 +54,11 @@ function test_lib_intl_preview_shows_the_country() {
     assert_same('Σόλωνος 5, Αθήνα 10671', cc_intl_builder(cc_oc3_order())->get_consignee_address_preview());
 }
 function test_lib_intl_country_helpers() {
-    assert_true(CCShipmentBuilder::boxnowCountry(''), 'unknown yet = Greece');
-    assert_true(CCShipmentBuilder::boxnowCountry('gr'));
-    assert_false(CCShipmentBuilder::boxnowCountry('CY'));
     assert_same('Cyprus', (new CCOrderAdapter(cc_intl_order('CY', '1065')))->get_country_name());
 }
 function test_lib_intl_service_refuses_boxnow_and_creates_a_normal_voucher() {
     list($svc, , $api) = cc_service();
-    $r = $svc->createForOrder(cc_intl_order('CY', '1065'), array('boxnow' => true));
+    $r = $svc->createForOrder(cc_intl_order('DE', '10557', 'Germany'), array('boxnow' => true));
     assert_same(array(false, 'validation'), array($r['success'], $r['stage']));
     assert_contains('Αφαίρεση BOX NOW', $r['error']);
     assert_count(0, $api->calls);

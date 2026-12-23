@@ -138,7 +138,7 @@ function test_oc3_service_handled_methods_use_the_oc3_shipping_code() {
 function test_oc3_service_reads_boxnow_from_custom_field() {
     assert_same(array(), CCVoucherService::boxnowFromOrder(cc_oc3_order()));
     $pick = CCVoucherService::boxnowFromOrder(cc_oc3_order(array('custom_field' => array('cc_delivery_mode' => 'pick', 'cc_locker_id' => 'L1', 'cc_locker_code' => 'C1', 'cc_locker_name' => 'N'))));
-    assert_same(array('boxnow' => true, 'locker_id' => 'L1', 'locker_code' => 'C1', 'locker_name' => 'N'), $pick);
+    assert_same(array('boxnow' => true, 'locker_id' => 'L1', 'locker_code' => 'C1', 'locker_name' => 'N', 'locker_country' => ''), $pick);
     $auto = CCVoucherService::boxnowFromOrder(cc_oc3_order(array('custom_field' => '{"cc_delivery_mode":"auto"}')));
     assert_true($auto['boxnow']);
     assert_same('', $auto['locker_id']);

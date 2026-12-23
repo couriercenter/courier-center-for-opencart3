@@ -80,7 +80,7 @@ class ControllerExtensionShippingCourierCenter extends Controller {
             'status', 'user_alias', 'credential_value', 'api_key', 'billing_account',
             'shipper_name', 'shipper_address', 'shipper_postcode', 'shipper_city', 'shipper_phone',
             'tracking_url', 'email_tracking_enabled',
-            'boxnow_enabled', 'boxnow_default_selected', 'print_template', 'print_template_boxnow', 'auto_complete_status_id', 'auto_complete_notify',
+            'boxnow_enabled', 'boxnow_default_selected', 'boxnow_cyprus', 'station_checkout', 'print_template', 'print_template_boxnow', 'auto_complete_status_id', 'auto_complete_notify',
             'pickup_status_id', 'pickup_notify',
             'street_number_field', 'pseudo_cron',
             'auto_create_enabled', 'auto_create_status_id',
@@ -376,6 +376,8 @@ class ControllerExtensionShippingCourierCenter extends Controller {
             'locker_id'     => $this->ccText($p['locker_id'] ?? ''),
             'locker_code'   => $this->ccText($p['locker_code'] ?? ''),
             'locker_name'   => $this->ccText($p['locker_name'] ?? ''),
+            'locker_country' => (string)($p['locker_country'] ?? ''),
+            'at_station'    => !empty($p['at_station']),
             'pickup_point'  => trim($this->ccText($p['pickup_point'] ?? '')),
             'mode'          => 'manual',
         ));
@@ -425,7 +427,7 @@ class ControllerExtensionShippingCourierCenter extends Controller {
     }
 
     /**
-     * Bulk create (Next Day): BOX NOW is detected per order from its checkout choice. POST order_ids,
+     * Bulk create (Next Day): BOX NOW / station pickup is taken per order from its checkout choice. POST order_ids,
      * pickup_point ('' = the default point).
      */
     public function bulkCreate() {
@@ -465,15 +467,15 @@ class ControllerExtensionShippingCourierCenter extends Controller {
                 $c['skipped_unmanaged']++;
                 continue;
             }
-            $bn = $svc->boxnowForOrder($order);
+            $delivery = $svc->deliveryForOrder($order, $existing);
             try {
-                $res = $svc->createForOrder($order, array_merge(array('service_type' => 'next_day', 'mode' => 'bulk', 'pickup_point' => $point_code), $bn));
+                $res = $svc->createForOrder($order, array_merge(array('service_type' => 'next_day', 'mode' => 'bulk', 'pickup_point' => $point_code), $delivery));
             } catch (\Throwable $e) {
                 $res = array('success' => false, 'error' => $e->getMessage());
             }
             if (!empty($res['success'])) {
                 $c['success']++;
-                if ($bn) {
+                if (!empty($delivery['boxnow'])) {
                     $c['boxnow']++;
                 }
             } elseif (isset($res['stage']) && $res['stage'] === 'exists') {

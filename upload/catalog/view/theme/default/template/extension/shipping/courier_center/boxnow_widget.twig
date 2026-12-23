@@ -1,6 +1,14 @@
-{# BOX NOW widget for the OpenCart 3 checkout (spec 5.7). Rendered at the end of the footer of checkout pages. #}
+{# Delivery choice (BOX NOW locker / pickup from a Courier Center station) for the OpenCart 3 checkout (spec 5.7). Rendered at the end of the footer of checkout pages. #}
 <div id="cc-boxnow-wrap" style="display:none;">
+  <div id="cc-delivery-options">
+  <div id="cc-st-widget" class="cc-bn-box" style="display:none;">
+    <label class="cc-bn-toggle">
+      <input type="checkbox" id="cc-st-checkbox"{% if sel_station %} checked{% endif %}>
+      <span class="cc-bn-toggle-text"><strong>🏪 Παραλαβή από κατάστημα Courier Center</strong><br><small>Θα το παραλάβεις από το κατάστημα που εξυπηρετεί τον ΤΚ σου</small></span>
+    </label>
+  </div>
   <div id="cc-bn-widget" class="cc-bn-box" style="display:none;">
+    <input type="hidden" id="cc_boxnow_locker_country" value="{{ sel_locker_country|e }}">
     <input type="hidden" id="cc_boxnow_locker_id" value="{{ sel_locker_id|e }}">
     <input type="hidden" id="cc_boxnow_locker_code" value="{{ sel_locker_code|e }}">
     <input type="hidden" id="cc_boxnow_locker_name" value="{{ sel_locker_name|e }}">
@@ -12,7 +20,7 @@
     </label>
     <div id="cc-bn-options" class="cc-bn-options{% if sel_selected %} cc-visible{% endif %}">
       <div id="cc-bn-mode-select" class="cc-bn-mode-select{% if not sel_mode %} cc-visible{% endif %}">
-        <p class="cc-bn-mode-label">Πώς θέλεις να παραλάβεις;</p>
+        <p class="cc-bn-mode-label" id="cc-bn-mode-label">Πώς θέλεις να παραλάβεις;</p>
         <div class="cc-bn-mode-buttons">
           <button type="button" id="cc-bn-auto-btn" class="cc-bn-btn"><strong>Αυτόματη εύρεση</strong><small>Κοντινότερο διαθέσιμο Locker</small></button>
           <button type="button" id="cc-bn-pick-btn" class="cc-bn-btn cc-bn-btn-primary"><strong>Επιλογή από χάρτη</strong><small>Διάλεξε συγκεκριμένο Locker</small></button>
@@ -29,6 +37,7 @@
         <button type="button" id="cc-bn-change" class="cc-bn-change">Αλλαγή</button>
       </div>
     </div>
+  </div>
   </div>
   <div id="cc-bn-overlay">
     <div id="cc-bn-modal" role="dialog" aria-modal="true">
@@ -79,12 +88,16 @@
   var ALLOWED = {{ allowed_shipping|json_encode }};
   var DEFAULT_SELECTED = {{ default_selected ? 'true' : 'false' }};
   var COUNTRY_URL = {{ country_url|json_encode }};
-  // Delivery country (ISO, '' = not chosen yet = Greece): BOX NOW only in Greece (1.1.6)
+  // Delivery country (ISO, '' = not chosen yet = Greece). BOX NOW: Greece, and Cyprus when the shop turned it on.
   var COUNTRY = {{ country|json_encode }};
-  var widget = null, locked = false, programmatic = false, lockedTimer = null, lastRadio = null;
+  var BOXNOW_ON = {{ boxnow_on ? 'true' : 'false' }};
+  var BOXNOW_COUNTRIES = {{ boxnow_countries|json_encode }};
+  var STATION_ON = {{ station_on ? 'true' : 'false' }};
+  var HANDLED = {{ handled_shipping|json_encode }}; // methods the extension manages, [] = all
+  var holder = null, widget = null, locked = false, programmatic = false, lockedTimer = null, lastRadio = null;
 
-  // Looks inside the widget first: it is detached from the page while OpenCart re-renders the shipping step.
-  function $id(id) { return (widget && widget.querySelector('#' + id)) || document.getElementById(id); }
+  // Looks inside our own box first: it is detached from the page while OpenCart re-renders the shipping step.
+  function $id(id) { return (holder && holder.querySelector('#' + id)) || document.getElementById(id); }
   function setVal(id, v) { var e = $id(id); if (e) e.value = v; }
   function getVal(id) { var e = $id(id); return e ? e.value : ''; }
   function show(id) { var e = $id(id); if (e) e.classList.add('cc-visible'); }
@@ -97,6 +110,7 @@
       setVal('cc_boxnow_locker_id', selected.boxnowLockerId || '');
       setVal('cc_boxnow_locker_code', selected.boxnowLockerId || '');
       setVal('cc_boxnow_locker_name', selected.boxnowLockerAddressLine1 || '');
+      setVal('cc_boxnow_locker_country', mapCountry());
       var nameEl = $id('cc-bn-selected-name');
       if (nameEl) nameEl.textContent = selected.boxnowLockerAddressLine1 || '';
       closeModal();
@@ -106,10 +120,12 @@
   };
 
   function syncSession() {
-    var cb = $id('cc-bn-checkbox');
+    var cb = $id('cc-bn-checkbox'), st = $id('cc-st-checkbox');
+    var boxnow = !!(cb && cb.checked), station = !boxnow && !!(st && st.checked);
     var body = new URLSearchParams();
-    body.append('selected', cb && cb.checked ? '1' : '');
-    body.append('delivery_mode', getVal('cc_boxnow_delivery_mode'));
+    body.append('selected', boxnow || station ? '1' : '');
+    body.append('delivery_mode', station ? 'station' : getVal('cc_boxnow_delivery_mode'));
+    body.append('locker_country', getVal('cc_boxnow_locker_country'));
     body.append('locker_id', getVal('cc_boxnow_locker_id'));
     body.append('locker_code', getVal('cc_boxnow_locker_code'));
     body.append('locker_name', getVal('cc_boxnow_locker_name'));
@@ -127,19 +143,19 @@
   }
   function clearError() { if (widget) widget.classList.remove('cc-has-error'); var e = $id('cc-bn-validation'); if (e) e.parentNode.removeChild(e); }
   function loadSdk(cb) {
-    var existing = document.querySelector('script[src*="widget-cdn.boxnow.gr"]');
+    var existing = document.querySelector('script[src*="widget-cdn.boxnow."]');
     if (existing) existing.parentNode.removeChild(existing);
     var s = document.createElement('script');
-    s.src = 'https://widget-cdn.boxnow.gr/map-widget/client/v5.js';
+    s.src = 'https://widget-cdn.boxnow.' + mapCountry().toLowerCase() + '/map-widget/client/v5.js';
     s.async = false;
     s.onload = function () { if (cb) cb(); };
-    s.onerror = function () { showError('Ο χάρτης δεν είναι διαθέσιμος αυτή τη στιγμή. Δοκίμασε την «Αυτόματη εύρεση».'); closeModal(); show('cc-bn-mode-select'); };
+    s.onerror = function () { showError('Ο χάρτης δεν είναι διαθέσιμος αυτή τη στιγμή. ' + (mapCountry() === 'CY' ? 'Δοκίμασε ξανά σε λίγο.' : 'Δοκίμασε την «Αυτόματη εύρεση».')); closeModal(); show('cc-bn-mode-select'); };
     document.head.appendChild(s);
   }
   function openPickModal() { freshMap(); openModal(); loadSdk(function () { var b = document.querySelector('.boxnow-map-widget-button'); if (b) b.click(); }); }
   function resetOptions() {
     closeModal(); freshMap();
-    setVal('cc_boxnow_locker_id', ''); setVal('cc_boxnow_locker_code', ''); setVal('cc_boxnow_locker_name', ''); setVal('cc_boxnow_delivery_mode', '');
+    setVal('cc_boxnow_locker_id', ''); setVal('cc_boxnow_locker_code', ''); setVal('cc_boxnow_locker_name', ''); setVal('cc_boxnow_locker_country', ''); setVal('cc_boxnow_delivery_mode', '');
     hide('cc-bn-auto-confirm'); hide('cc-bn-selected-info'); show('cc-bn-mode-select');
   }
   function lockedNotice() {
@@ -157,20 +173,41 @@
   // OpenCart 3 re-renders the shipping-method step by AJAX: keep the widget node and put it
   // back right after the last shipping radio whenever the radios (re)appear.
   function radios() { return document.querySelectorAll('input[name="shipping_method"]'); }
-  function shippingIsAllowed() {
+  function shippingCode() {
     var r = document.querySelector('input[name="shipping_method"]:checked');
-    var code = r ? String(r.value || '') : '';
-    return code !== '' && ALLOWED.indexOf(code.split('.')[0]) !== -1;
+    return (r ? String(r.value || '') : '').split('.')[0];
   }
+  function shippingIsAllowed() { return shippingCode() !== '' && ALLOWED.indexOf(shippingCode()) !== -1; }
   function place() {
     var list = radios();
-    if (!widget || !list.length) return;
+    if (!holder || !list.length) return;
     var last = list[list.length - 1];
     var block = (last.closest && (last.closest('.radio') || last.closest('label'))) || last.parentNode;
-    if (!block || !block.parentNode || block.nextElementSibling === widget) return;
-    block.parentNode.insertBefore(widget, block.nextSibling);
+    if (!block || !block.parentNode || block.nextElementSibling === holder) return;
+    block.parentNode.insertBefore(holder, block.nextSibling);
   }
-  function countryOk() { return COUNTRY === '' || COUNTRY === 'GR'; }
+  function countryOk() { return BOXNOW_COUNTRIES.indexOf(COUNTRY) !== -1; }
+  function mapCountry() { return COUNTRY === 'CY' ? 'CY' : 'GR'; }
+  // Cyprus has its own map and no «Αυτόματη εύρεση»; a choice made for the other country is dropped.
+  function applyCountry() {
+    var cy = mapCountry() === 'CY', auto = $id('cc-bn-auto-btn'), label = $id('cc-bn-mode-label'), mode = getVal('cc_boxnow_delivery_mode');
+    if (auto) auto.style.display = cy ? 'none' : '';
+    if (label) label.textContent = cy ? 'Διάλεξε locker από τον χάρτη. Χρειάζεται κυπριακό κινητό.' : 'Πώς θέλεις να παραλάβεις;';
+    var otherLocker = getVal('cc_boxnow_locker_id') !== '' && (getVal('cc_boxnow_locker_country') || 'GR') !== mapCountry();
+    if (otherLocker || (cy && mode === 'auto')) { resetOptions(); syncSession(); }
+  }
+  // Pickup from a Courier Center station: Greece, a method the extension manages, not together with BOX NOW.
+  // Returns true when it had to drop the customer's choice.
+  function updateStation() {
+    var box = $id('cc-st-widget'), st = $id('cc-st-checkbox'), bn = $id('cc-bn-checkbox'), code = shippingCode();
+    if (!box || !st) return false;
+    var ok = STATION_ON && code !== '' && code !== 'pickup' && (!HANDLED.length || HANDLED.indexOf(code) !== -1)
+      && (COUNTRY === '' || COUNTRY === 'GR') && !(bn && bn.checked);
+    box.style.display = ok ? '' : 'none';
+    if (ok || !st.checked) return false;
+    st.checked = false;
+    return true;
+  }
   // The shipping methods are drawn after the address step: ask the session's country again then.
   function fetchCountry() {
     fetch(COUNTRY_URL, {credentials: 'same-origin'}).then(function (r) { return r.json(); }).then(function (j) {
@@ -180,8 +217,9 @@
   }
   function updateVisibility() {
     if (!widget) return;
+    applyCountry();
     var box = $id('cc-bn-checkbox'), label = $id('cc-bn-toggle-label');
-    if (radios().length && shippingIsAllowed() && countryOk()) {
+    if (BOXNOW_ON && radios().length && shippingIsAllowed() && countryOk()) {
       widget.style.display = '';
       if (DEFAULT_SELECTED && box) {
         locked = true;
@@ -195,6 +233,7 @@
       widget.style.display = 'none';
       if (box && box.checked) { programmatic = true; box.checked = false; box.dispatchEvent(new Event('change')); programmatic = false; }
     }
+    if (updateStation()) syncSession();
   }
   function refresh() {
     var first = radios()[0] || null;
@@ -209,14 +248,16 @@
     var overlay = document.getElementById('cc-bn-overlay');
     document.body.appendChild(overlay);
     wrap.parentNode.removeChild(wrap);
-    wrap.removeChild(widget);
+    holder = wrap.querySelector('#cc-delivery-options');
+    wrap.removeChild(holder);
 
     var cb = $id('cc-bn-checkbox');
     cb.addEventListener('change', function () {
       if (!this.checked && locked && !programmatic) { this.checked = true; lockedNotice(); return; }
       if (this.checked) { show('cc-bn-options'); } else { hide('cc-bn-options'); resetOptions(); }
-      clearError(); syncSession();
+      updateStation(); clearError(); syncSession();
     });
+    $id('cc-st-checkbox').addEventListener('change', syncSession);
     $id('cc-bn-auto-btn').addEventListener('click', function () {
       setVal('cc_boxnow_delivery_mode', 'auto'); setVal('cc_boxnow_locker_id', ''); setVal('cc_boxnow_locker_code', ''); setVal('cc_boxnow_locker_name', '');
       hide('cc-bn-mode-select'); hide('cc-bn-selected-info'); show('cc-bn-auto-confirm');
